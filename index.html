@@ -1,0 +1,249 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Insects Kingdom: Real Visual Edition</title>
+    <style>
+        :root {
+            --forest-dark: #0f1a0f;
+            --common: #3498db;  /* 青 */
+            --rare: #e74c3c;    /* 赤 */
+            --epic: #f1c40f;    /* 黄 */
+            --legend: #9b59b6;  /* 紫 */
+            --gold: #f1c40f;
+            --text: #ecf0f1;
+        }
+        body { background: var(--forest-dark); color: var(--text); font-family: sans-serif; margin: 0; padding: 10px; user-select: none; }
+        #game-container { max-width: 600px; margin: auto; background: #1e331e; border-radius: 20px; border: 4px solid #4a7a4a; overflow: hidden; }
+        .screen { display: none; padding: 20px; }
+        .active { display: block; }
+        
+        /* 図鑑グリッド */
+        .dex-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; max-height: 400px; overflow-y: auto; background: rgba(0,0,0,0.5); padding: 10px; border-radius: 10px; }
+        .card { background: #2c3e50; padding: 10px; border-radius: 10px; border: 3px solid transparent; text-align: center; position: relative; cursor: pointer; }
+        .card img { width: 100%; height: 80px; object-fit: contain; border-radius: 5px; background: #eee; }
+        .card.locked img { filter: brightness(0); opacity: 0.3; }
+        .card.selected { border-color: #fff; box-shadow: 0 0 10px #fff; transform: scale(1.05); }
+        
+        .rarity-common { border-color: var(--common); }
+        .rarity-rare { border-color: var(--rare); }
+        .rarity-epic { border-color: var(--epic); }
+        .rarity-legend { border-color: var(--legend); animation: pulse 2s infinite; }
+        @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.7; } }
+
+        /* バトルUI */
+        .hp-bar { width: 100%; height: 15px; background: #222; border-radius: 10px; overflow: hidden; margin: 5px 0; }
+        .hp-fill { height: 100%; width: 100%; background: #2ecc71; transition: 0.5s; }
+        .battle-img { width: 150px; height: 150px; object-fit: contain; }
+        .battle-btn { width: 100%; padding: 15px 5px; border-radius: 10px; border: none; font-weight: bold; cursor: pointer; color: #fff; }
+        
+        /* モーダル */
+        #desc-modal { display: none; position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%); width: 80%; background: #fff; color: #222; padding: 20px; border-radius: 15px; z-index: 1000; }
+        #overlay { display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.8); z-index: 999; }
+    </style>
+</head>
+<body>
+
+<div id="game-container">
+    <div id="menu-screen" class="screen active">
+        <h2 style="color:var(--gold);">🌿 ムシキング：リアル図鑑</h2>
+        <div class="dex-grid" id="dex-grid"></div>
+        <div style="margin-top:15px; background:rgba(0,0,0,0.3); padding:10px; border-radius:10px;">
+            <h4 id="selected-info">ムシを選択してください</h4>
+            <div style="display:flex; gap:5px;">
+                <select id="sel0" style="flex:1; padding:5px;"></select>
+                <select id="sel1" style="flex:1; padding:5px;"></select>
+                <select id="sel2" style="flex:1; padding:5px;"></select>
+            </div>
+        </div>
+        <button onclick="startBattle()" style="width:100%; margin-top:15px; padding:15px; background:var(--gold); border:none; border-radius:10px; font-weight:bold;">探索に出発</button>
+    </div>
+
+    <div id="battle-screen" class="screen">
+        <div id="hint-box" style="text-align:center; font-size:22px; color:var(--gold); font-weight:bold; height:30px;"></div>
+        <div style="text-align:right;" id="c-name"></div>
+        <div class="hp-bar"><div id="c-hp-fill" class="hp-fill" style="background:var(--rare)"></div></div>
+        <div style="display:flex; justify-content:space-around; align-items:center;">
+            <img id="p-img" class="battle-img">
+            <div style="font-size:20px; font-weight:bold;">VS</div>
+            <img id="c-img" class="battle-img">
+        </div>
+        <div class="hp-bar"><div id="p-hp-fill" class="hp-fill"></div></div>
+        <div id="p-name" style="font-weight:bold; color:#2ecc71;"></div>
+        <div id="log" style="height:50px; font-size:14px; margin:10px 0;"></div>
+        <div style="display:grid; grid-template-columns:1fr 1fr 1fr; gap:8px;">
+            <button class="battle-btn" style="background:var(--common)" onclick="handleFight(0)">✊<br><small id="bn0"></small></button>
+            <button class="battle-btn" style="background:var(--rare)" onclick="handleFight(1)">✌️<br><small id="bn1"></small></button>
+            <button class="battle-btn" style="background:var(--legend)" onclick="handleFight(2)">✋<br><small id="bn2"></small></button>
+        </div>
+    </div>
+</div>
+
+<div id="overlay" onclick="closeModal()"></div>
+<div id="desc-modal">
+    <h3 id="m-title"></h3>
+    <p id="m-stats" style="font-weight:bold;"></p>
+    <p id="m-desc"></p>
+    <button onclick="closeModal()" style="width:100%; padding:10px;">閉じる</button>
+</div>
+
+<script>
+  // セーブデータを保存する関数
+function saveGame() {
+    const unlockedData = MASTER_DATA.map(m => m.unlocked);
+    localStorage.setItem('mushi_collection', JSON.stringify(unlockedData));
+}
+
+// セーブデータを読み込む関数
+function loadGame() {
+    const saved = localStorage.getItem('mushi_collection');
+    if (saved) {
+        const unlockedData = JSON.parse(saved);
+        MASTER_DATA.forEach((m, i) => {
+            if (unlockedData[i] !== undefined) m.unlocked = unlockedData[i];
+        });
+    }
+}
+
+// 最初の init の前でロードを実行
+loadGame();
+  const RARITY = {
+        COMMON: { name: "COMMON", color: "#3498db", weight: 50 },
+        RARE: { name: "RARE", color: "#e74c3c", weight: 25 },
+        EPIC: { name: "EPIC", color: "#f1c40f", weight: 12 },
+        LEGEND: { name: "LEGEND", color: "#9b59b6", weight: 4 }
+    };
+
+    // 実際の画像URLをここに入れます
+    const MASTER_DATA = [
+        // カブト10体
+        { name: "カブトムシ", rarity: RARITY.COMMON, hp: 120, atk: 25, type: "beetle", img: "http://googleusercontent.com/image_collection/image_retrieval/10509686176175119513_0", unlocked: true },
+        { name: "アトラス", rarity: RARITY.COMMON, hp: 130, atk: 30, type: "beetle", img: "https://via.placeholder.com/150?text=Atlas", unlocked: false },
+        { name: "ゴホンツノ", rarity: RARITY.COMMON, hp: 125, atk: 28, type: "beetle", img: "https://via.placeholder.com/150?text=FiveHorn", unlocked: false },
+        { name: "カブト(黒)", rarity: RARITY.COMMON, hp: 110, atk: 22, type: "beetle", img: "https://via.placeholder.com/150?text=BlackB", unlocked: false },
+        { name: "ケンタウルス", rarity: RARITY.RARE, hp: 150, atk: 40, type: "beetle", img: "https://via.placeholder.com/150?text=Centaurus", unlocked: false },
+        { name: "モレンカンプ", rarity: RARITY.RARE, hp: 155, atk: 42, type: "beetle", img: "https://via.placeholder.com/150?text=Moren", unlocked: false },
+        { name: "ネプチューン", rarity: RARITY.EPIC, hp: 200, atk: 55, type: "beetle", img: "https://via.placeholder.com/150?text=Neptune", unlocked: false },
+        { name: "サタンオオ", rarity: RARITY.EPIC, hp: 210, atk: 58, type: "beetle", img: "https://via.placeholder.com/150?text=Satan", unlocked: false },
+        { name: "マルスゾウ", rarity: RARITY.EPIC, hp: 220, atk: 60, type: "beetle", img: "https://via.placeholder.com/150?text=Mars", unlocked: false },
+        { name: "ヘラクレス", rarity: RARITY.LEGEND, hp: 400, atk: 90, type: "beetle", img: "http://googleusercontent.com/image_collection/image_retrieval/1593449195242677625_0", unlocked: false },
+        // クワガタ20体
+        { name: "コクワガタ", rarity: RARITY.COMMON, hp: 90, atk: 18, type: "stag", img: "http://googleusercontent.com/image_collection/image_retrieval/12332743282344047892_0", unlocked: true },
+        { name: "メンガタ", rarity: RARITY.COMMON, hp: 100, atk: 20, type: "stag", img: "https://via.placeholder.com/150?text=Menga", unlocked: false },
+        { name: "パプアキンイロ", rarity: RARITY.COMMON, hp: 85, atk: 25, type: "stag", img: "https://via.placeholder.com/150?text=Papua", unlocked: false },
+        { name: "リュウキュウノコ", rarity: RARITY.COMMON, hp: 110, atk: 26, type: "stag", img: "https://via.placeholder.com/150?text=Ryukyu", unlocked: false },
+        { name: "アマミヒラタ", rarity: RARITY.COMMON, hp: 115, atk: 27, type: "stag", img: "https://via.placeholder.com/150?text=AmamiH", unlocked: false },
+        { name: "エラフスホソアカ", rarity: RARITY.COMMON, hp: 95, atk: 30, type: "stag", img: "https://via.placeholder.com/150?text=Elaphus", unlocked: false },
+        { name: "メタリフェル", rarity: RARITY.COMMON, hp: 105, atk: 32, type: "stag", img: "https://via.placeholder.com/150?text=Metali", unlocked: false },
+        { name: "ヒメクワガタ", rarity: RARITY.COMMON, hp: 90, atk: 20, type: "stag", img: "https://via.placeholder.com/150?text=Hime", unlocked: false },
+        { name: "スジクワガタ", rarity: RARITY.COMMON, hp: 95, atk: 21, type: "stag", img: "https://via.placeholder.com/150?text=Suji", unlocked: false },
+        { name: "アカアシ", rarity: RARITY.COMMON, hp: 100, atk: 23, type: "stag", img: "https://via.placeholder.com/150?text=Akaashi", unlocked: false },
+        { name: "ノコギリ", rarity: RARITY.RARE, hp: 140, atk: 40, type: "stag", img: "https://via.placeholder.com/150?text=Noko", unlocked: false },
+        { name: "ヒラタ", rarity: RARITY.RARE, hp: 145, atk: 45, type: "stag", img: "https://via.placeholder.com/150?text=Hirata", unlocked: false },
+        { name: "ミヤマ", rarity: RARITY.RARE, hp: 135, atk: 42, type: "stag", img: "https://via.placeholder.com/150?text=Miyama", unlocked: false },
+        { name: "セアカフタマタ", rarity: RARITY.RARE, hp: 150, atk: 46, type: "stag", img: "https://via.placeholder.com/150?text=Hexarth", unlocked: false },
+        { name: "ブルマイスター", rarity: RARITY.RARE, hp: 140, atk: 41, type: "stag", img: "https://via.placeholder.com/150?text=Burm", unlocked: false },
+        { name: "オオクワ", rarity: RARITY.EPIC, hp: 180, atk: 55, type: "stag", img: "https://via.placeholder.com/150?text=Ookuwa", unlocked: false },
+        { name: "オウゴンオニ", rarity: RARITY.EPIC, hp: 175, atk: 58, type: "stag", img: "https://via.placeholder.com/150?text=Gold", unlocked: false },
+        { name: "ニジイロ", rarity: RARITY.EPIC, hp: 170, atk: 56, type: "stag", img: "https://via.placeholder.com/150?text=Rainbow", unlocked: false },
+        { name: "タランドゥス", rarity: RARITY.EPIC, hp: 185, atk: 60, type: "stag", img: "https://via.placeholder.com/150?text=Taran", unlocked: false },
+        { name: "ギラファ", rarity: RARITY.LEGEND, hp: 350, atk: 100, type: "stag", img: "http://googleusercontent.com/image_collection/image_retrieval/7154765388148108477_0", unlocked: false }
+    ];
+
+    const SKILLS = [
+        { id:0, name: "頭突き", dmg: 30, type: 0 }, { id:1, name: "ハサミ", dmg: 30, type: 1 }, { id:2, name: "投げ", dmg: 30, type: 2 }
+    ];
+
+    let currentInsect = MASTER_DATA[0];
+    let pHP, cHP, enemyData, nextCpuMove, timer;
+
+    function init() {
+        const grid = document.getElementById('dex-grid');
+        grid.innerHTML = "";
+        MASTER_DATA.forEach(m => {
+            const card = document.createElement('div');
+            card.className = `card rarity-${m.rarity.name.toLowerCase()} ${m.unlocked ? '' : 'locked'} ${currentInsect === m ? 'selected' : ''}`;
+            card.innerHTML = `<img src="${m.img}"><div style="font-size:10px;">${m.unlocked ? m.name : '？？？'}</div>`;
+            if(m.unlocked) {
+                card.onmousedown = card.ontouchstart = () => {
+                    timer = setTimeout(() => showModal(m), 500);
+                };
+                card.onmouseup = card.ontouchend = () => {
+                    if(timer) {
+                        clearTimeout(timer);
+                        currentInsect = m;
+                        init();
+                    }
+                    timer = null;
+                };
+            }
+            grid.appendChild(card);
+        });
+        document.getElementById('selected-info').innerText = `選択中: ${currentInsect.name} (HP:${currentInsect.hp})`;
+        const selects = [document.getElementById('sel0'), document.getElementById('sel1'), document.getElementById('sel2')];
+        selects.forEach((s, i) => { if(s.options.length === 0) s.innerHTML = `<option>${SKILLS[i].name}</option>`; });
+    }
+
+    function showModal(m) {
+        document.getElementById('m-title').innerText = m.name;
+        document.getElementById('m-stats').innerText = `HP:${m.hp} / ATK:${m.atk} / Rarity:${m.rarity.name}`;
+        document.getElementById('m-desc').innerText = "森の深くに生息する強力なムシ。";
+        document.getElementById('overlay').style.display = document.getElementById('desc-modal').style.display = "block";
+    }
+
+    function closeModal() { document.getElementById('overlay').style.display = document.getElementById('desc-modal').style.display = "none"; }
+
+    function startBattle() {
+        const totalWeight = MASTER_DATA.reduce((s, m) => s + m.rarity.weight, 0);
+        let r = Math.random() * totalWeight;
+        enemyData = MASTER_DATA.find(m => { r -= m.rarity.weight; return r <= 0; }) || MASTER_DATA[0];
+        pHP = currentInsect.hp; cHP = enemyData.hp;
+        document.getElementById('p-name').innerText = currentInsect.name;
+        document.getElementById('c-name').innerText = "野生の " + enemyData.name;
+        document.getElementById('p-img').src = currentInsect.img;
+        document.getElementById('c-img').src = enemyData.img;
+        document.getElementById('bn0').innerText = SKILLS[0].name;
+        document.getElementById('bn1').innerText = SKILLS[1].name;
+        document.getElementById('bn2').innerText = SKILLS[2].name;
+        document.getElementById('menu-screen').className = "screen";
+        document.getElementById('battle-screen').className = "screen active";
+        setNextMove();
+    }
+
+    function setNextMove() {
+        nextCpuMove = Math.floor(Math.random() * 3);
+        // 50:50のヒント
+        const isHint = Math.random() < 0.5;
+        document.getElementById('hint-box').innerText = isHint ? ["✊が来そう", "✌️が来そう", "✋が来そう"][nextCpuMove] : "？？？";
+    }
+
+    function handleFight(pMove) {
+        let msg = "";
+        if(pMove === nextCpuMove) { msg = "あいこ！"; }
+        else if((pMove === 0 && nextCpuMove === 1) || (pMove === 1 && nextCpuMove === 2) || (pMove === 2 && nextCpuMove === 0)) {
+            const d = currentInsect.atk + 20; cHP -= d; msg = `勝利！ ${d}ダメージ！`;
+        } else {
+            const d = enemyData.atk + 10; pHP -= d; msg = `敗北... ${d}ダメージ！`;
+        }
+        document.getElementById('log').innerText = msg;
+        document.getElementById('p-hp-fill').style.width = (pHP/currentInsect.hp*100) + "%";
+        document.getElementById('c-hp-fill').style.width = (cHP/enemyData.hp*100) + "%";
+        if(cHP <= 0) { alert("捕獲成功！"); enemyData.unlocked = true; if(cHP <= 0) { 
+    alert(`勝利！ ${enemyData.name} を図鑑に登録したぞ！`); 
+    enemyData.unlocked = true; 
+    saveGame(); // ここで保存！
+    backToMenu(); // リロードせずメニューに戻る
+} 
+else if(pHP <= 0) { 
+    alert("負けてしまった..."); 
+    backToMenu(); 
+}; }
+        else if(pHP <= 0) { alert("逃げられた..."); location.reload(); }
+        else { setNextMove(); }
+    }
+
+    init();
+</script>
+</body>
+</html>
